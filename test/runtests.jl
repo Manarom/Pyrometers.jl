@@ -216,6 +216,34 @@ end
     )
     @test corrected_temperature ≈ true_temperature atol=0.01
 
+    temperature_dependent_emissivity = Pyrometers.AnalyticalSpectralQuantity(
+        (λ, temperature) -> 0.55 + 1e-4 * temperature,
+        (λ, temperature) -> 1e-4,
+        (λ, temperature) -> 0.0,
+    )
+    source_profile = Pyrometers.PlanckEmitter()
+    fixed_source = Pyrometers.fix_temperature(source_profile, source_temperature)
+    reflected_spectrum = Pyrometers.IsothermalSpectralQuantity(
+        λ -> (1 - temperature_dependent_emissivity(λ, true_temperature)) * fixed_source(λ),
+    )
+    measured_with_temperature_dependent_emissivity =
+        Pyrometers.signal(band_pyrometer, true_temperature, temperature_dependent_emissivity) +
+        Pyrometers.integrate(band_pyrometer, reflected_spectrum)
+    measured_with_temperature_dependent_emissivity = band_pyrometer(
+        measured_with_temperature_dependent_emissivity, temperature_dependent_emissivity,
+    )
+    @test Pyrometers.stray_radiation_corrected_temperature(
+        band_pyrometer, measured_with_temperature_dependent_emissivity,
+        temperature_dependent_emissivity, fixed_source,
+    ) ≈ true_temperature atol=1e-8
+    @test Pyrometers.stray_radiation_corrected_temperature(
+        band_pyrometer, measured_with_temperature_dependent_emissivity,
+        temperature_dependent_emissivity, source_profile, source_temperature,
+    ) ≈ true_temperature atol=1e-8
+    @test_throws ArgumentError Pyrometers.stray_radiation_corrected_temperature(
+        band_pyrometer, measured_temperature, Pyrometers.IsothermalSpectralQuantity(λ -> 0.7), 100.0,
+    )
+
     ratio_pyrometer = Pyrometers.TwoWavelengthRatioPyrometer(2.0, 3.0)
     channel_emissivities = (0.8, 0.65)
     channel_signals = ntuple(2) do channel
@@ -226,6 +254,66 @@ end
     @test Pyrometers.stray_radiation_corrected_temperature(
         ratio_pyrometer, channel_signals, channel_emissivities, source,
     ) ≈ true_temperature atol=1e-8
+
+    ratio_measured_temperature = ratio_pyrometer(channel_signals, channel_emissivities)
+    source_channel_signals = ntuple(i -> source(ratio_pyrometer.λ[i]), 2)
+    isothermal_source = Pyrometers.IsothermalSpectralQuantity(
+        λ -> PlanckFunctions.ibb(λ, source_temperature),
+    )
+    @test Pyrometers.stray_radiation_corrected_temperature(
+        ratio_pyrometer, ratio_measured_temperature,
+        channel_emissivities, source_channel_signals,
+    ) ≈ true_temperature atol=1e-8
+    @test Pyrometers.stray_radiation_corrected_temperature(
+        ratio_pyrometer, ratio_measured_temperature,
+        channel_emissivities, isothermal_source,
+    ) ≈ true_temperature atol=1e-8
+    @test Pyrometers.stray_radiation_corrected_temperature(
+        ratio_pyrometer, ratio_measured_temperature,
+        channel_emissivities, source,
+    ) ≈ true_temperature atol=1e-8
+    @test Pyrometers.stray_radiation_corrected_temperature(
+        ratio_pyrometer, ratio_measured_temperature,
+        channel_emissivities, Pyrometers.PlanckEmitter(), source_temperature,
+    ) ≈ true_temperature atol=1e-8
+
+    ratio_bands = ((2.0, 2.5), (3.0, 3.5))
+    band_ratio_pyrometer = Pyrometers.TwoBandsRatioPyrometer(
+        ratio_bands[1], ratio_bands[2],
+    )
+    band_source_values = ntuple(i -> PlanckFunctions.band_power(
+        source_temperature; λₗ=ratio_bands[i][1], λᵣ=ratio_bands[i][2],
+    ), 2)
+    band_emissivities = (0.8, 0.65)
+    band_measured_signals = ntuple(i ->
+        band_emissivities[i] * PlanckFunctions.band_power(
+            true_temperature; λₗ=ratio_bands[i][1], λᵣ=ratio_bands[i][2],
+        ) + (1 - band_emissivities[i]) * band_source_values[i], 2)
+    band_measured_temperature = band_ratio_pyrometer(band_measured_signals, band_emissivities)
+    band_wavelengths = collect(1.5:0.005:4.0)
+    band_source = Pyrometers.TabularQuantity(
+        band_wavelengths,
+        PlanckFunctions.ibb.(band_wavelengths, source_temperature),
+    )
+    band_isothermal_source = Pyrometers.IsothermalSpectralQuantity(
+        λ -> PlanckFunctions.ibb(λ, source_temperature),
+    )
+    @test Pyrometers.stray_radiation_corrected_temperature(
+        band_ratio_pyrometer, band_measured_temperature,
+        band_emissivities, band_source_values,
+    ) ≈ true_temperature atol=1e-7
+    @test Pyrometers.stray_radiation_corrected_temperature(
+        band_ratio_pyrometer, band_measured_temperature,
+        band_emissivities, band_isothermal_source,
+    ) ≈ true_temperature atol=1e-7
+    @test Pyrometers.stray_radiation_corrected_temperature(
+        band_ratio_pyrometer, band_measured_temperature,
+        band_emissivities, band_source,
+    ) ≈ true_temperature atol=1e-7
+    @test Pyrometers.stray_radiation_corrected_temperature(
+        band_ratio_pyrometer, band_measured_temperature,
+        band_emissivities, Pyrometers.PlanckEmitter(), source_temperature,
+    ) ≈ true_temperature atol=1e-7
 
     source_emissivity = 0.85
     hot_channel_signals = ntuple(2) do channel
@@ -249,6 +337,117 @@ end
         band_pyrometer, view_measured_temperature, surface_emissivity,
         source_temperature, source_emissivity, view_geometry,
     ) ≈ true_temperature atol=1e-8
+
+    tabular_surface_emissivity = Pyrometers.TabularQuantity(
+        wavelengths, 0.6 .+ 0.02 .* wavelengths,
+    )
+    tabular_effective_emissivity = Pyrometers.EffectiveEmissivityQuantity(
+        Pyrometers.IsothermalSpectralQuantity(λ -> tabular_surface_emissivity(λ)),
+        source_emissivity,
+        source_temperature,
+        view_geometry,
+    )
+    tabular_view_signal = Pyrometers.signal(
+        band_pyrometer, true_temperature, tabular_effective_emissivity,
+    )
+    tabular_view_temperature = band_pyrometer(tabular_view_signal, tabular_surface_emissivity)
+    @test Pyrometers.external_source_corrected_temperature(
+        band_pyrometer, tabular_view_temperature, tabular_surface_emissivity,
+        source_temperature, source_emissivity, view_geometry,
+    ) ≈ true_temperature atol=1e-8
+
+    tabular_wall_emissivity = Pyrometers.TabularQuantity(
+        wavelengths, 0.85 .- 0.01 .* wavelengths,
+    )
+    enclosure_wall_spectrum = Pyrometers.IsothermalSpectralQuantity(
+        λ -> tabular_wall_emissivity(λ) * PlanckFunctions.ibb(λ, source_temperature),
+    )
+    enclosure_signal = surface_emissivity * PlanckFunctions.band_power(
+        true_temperature; λₗ=2.0, λᵣ=3.0,
+    ) + (1 - surface_emissivity) * Pyrometers.integrate(band_pyrometer, enclosure_wall_spectrum)
+    enclosure_temperature = band_pyrometer(enclosure_signal, surface_emissivity)
+    @test Pyrometers.external_source_corrected_temperature(
+        band_pyrometer, enclosure_temperature, surface_emissivity,
+        source_temperature, tabular_wall_emissivity, Pyrometers.EnclosureGeometry(),
+    ) ≈ true_temperature atol=1e-8
+    @test Pyrometers.external_source_corrected_temperature(
+        band_pyrometer, enclosure_temperature, source_temperature,
+        tabular_wall_emissivity, Pyrometers.EnclosureGeometry(),
+    ) ≈ true_temperature atol=1e-8
+
+    view_wall_emissivity = Pyrometers.IsothermalSpectralQuantity(
+        λ -> tabular_wall_emissivity(λ),
+    )
+    tabular_wall_effective_emissivity = Pyrometers.EffectiveEmissivityQuantity(
+        surface_emissivity, view_wall_emissivity, source_temperature, view_geometry,
+    )
+    tabular_wall_view_signal = Pyrometers.signal(
+        band_pyrometer, true_temperature, tabular_wall_effective_emissivity,
+    )
+    tabular_wall_view_temperature = band_pyrometer(
+        tabular_wall_view_signal, surface_emissivity,
+    )
+    @test Pyrometers.external_source_corrected_temperature(
+        band_pyrometer, tabular_wall_view_temperature, surface_emissivity,
+        source_temperature, tabular_wall_emissivity, view_geometry,
+    ) ≈ true_temperature atol=1e-8
+end
+
+@testset "Bernstein emissivity quantities" begin
+    wavelength_min = 1.0
+    wavelength_max = 5.0
+    wavelength = 2.4
+    temperature = 1250.0
+    quantities = (
+        Pyrometers.constant_emissivity(0.55; λ_min=wavelength_min, λ_max=wavelength_max),
+        Pyrometers.linear_emissivity(0.2, 0.8; λ_min=wavelength_min, λ_max=wavelength_max),
+        Pyrometers.quadratic_emissivity(0.2, 0.5, 0.8; λ_min=wavelength_min, λ_max=wavelength_max),
+        Pyrometers.cubic_emissivity(0.2, 0.4, 0.6, 0.8; λ_min=wavelength_min, λ_max=wavelength_max),
+    )
+
+    for quantity in quantities
+        @test quantity isa Pyrometers.AnalyticalSpectralQuantity
+        value, first_temperature_derivative, second_temperature_derivative =
+            PlanckFunctions.eval_Dₜ(quantity, wavelength, temperature)
+        @test 0.0 <= value <= 1.0
+        @test iszero(first_temperature_derivative)
+        @test iszero(second_temperature_derivative)
+
+    end
+
+    step = 1e-4
+    for quantity in quantities[3:4]
+        value = quantity(wavelength, temperature)
+        first_wavelength_derivative =
+            Pyrometers.emissivity_wavelength_derivative(quantity, wavelength)
+        second_wavelength_derivative =
+            Pyrometers.emissivity_wavelength_second_derivative(quantity, wavelength)
+        @test first_wavelength_derivative ≈
+            (quantity(wavelength + step, temperature) - quantity(wavelength - step, temperature)) / (2step) atol=1e-7
+        @test second_wavelength_derivative ≈
+            (quantity(wavelength + step, temperature) - 2value + quantity(wavelength - step, temperature)) / step^2 atol=1e-5
+    end
+
+    @test_throws ArgumentError Pyrometers.bernstein_emissivity((0.2, 0.3, 0.4, 0.5, 0.6))
+    @test_throws ArgumentError Pyrometers.constant_emissivity(1.1)
+    @test_throws ArgumentError Pyrometers.linear_emissivity(0.2, 0.8; λ_min=5.0, λ_max=1.0)
+end
+
+@testset "Multiwavelength pyrometer from Bernstein emissivity" begin
+    wavelengths = collect(range(1.0, 5.0; length=9))
+    initial_temperature = 1100.0
+    initial_emissivity = Pyrometers.cubic_emissivity(
+        0.25, 0.4, 0.7, 0.9; λ_min=first(wavelengths), λ_max=last(wavelengths),
+    )
+
+    pyrometer = Pyrometers.MultiWavelengthPyrometer(
+        wavelengths, initial_emissivity; T_starting=initial_temperature,
+    )
+    fitted_profile = Pyrometers.emissivity_poly(pyrometer.mwp)
+
+    @test fitted_profile isa Pyrometers.ScaledPolynomials.ScaledPolynomial
+    @test fitted_profile.(wavelengths) ≈ initial_emissivity.(wavelengths, initial_temperature)
+    @test pyrometer.mwp.x[end] == initial_temperature
 end
 
 @testset "regression and wavelength validation" begin

@@ -900,6 +900,23 @@ MultiWavelengthPyrometer(λ::StaticVector{N , T}  ;
     return MultiWavelengthPyrometer(mwp)                            
 end
 
+function MultiWavelengthPyrometer(λ::AbstractVector{T},
+                                  initial_emissivity::AnalyticalSpectralQuantity{F};
+                                  T_starting::T=1000.0,
+                                  i_measured::Union{Nothing, AbstractVector{T}, AbstractSpectralQuantity}=nothing,
+                                  I_sur::Union{AbstractVector{T}, Nothing}=nothing) where
+                                  {T <: Number, F <: BernsteinEmissivityFunction}
+    coefficients = ScaledPolynomials.coeffs(initial_emissivity.f.polynomial)
+    starting_emissivity = Tuple(T.(coefficients))
+    return MultiWavelengthPyrometer{length(λ), length(coefficients)}(
+        collect(λ);
+        e_starting=starting_emissivity,
+        T_starting=T_starting,
+        i_measured=i_measured,
+        I_sur=I_sur,
+    )
+end
+
 function MultiWavelengthPyrometer{N , P , PT}(l::AbstractVector; 
                             e_starting::Union{Base.AbstractVecOrTuple , Nothing , Number} = nothing , 
                             T_starting::T = 1000.0,
