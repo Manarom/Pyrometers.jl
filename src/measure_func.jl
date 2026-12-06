@@ -14,11 +14,13 @@ $(Planck.units(Planck.band_power)) - for  wide - band pyrometer ,
 `T_starting`  - temperature hint
 
 """
-measure(p::AbstractPyrometer , i::Number  , ϵ::Union{Number , NTuple{2,<:Number}}; 
+measure(p::AbstractPyrometer , i::Number  , ϵ::Number; 
                 T_starting::Number=1000.0  , 
                 segbuf=nothing, kwargs...) = Roots.find_zero(t -> _Dₜpyro(p.λ , i , t , ϵ) , T_starting ,  Roots.Halley() ; kwargs...) 
 
 measure(p::RatioPyrometer , i::NTuple{2,D} ,  ϵ::NTuple{2 , <:Number} ; kwargs...) where {D <: Number} = measure(p , i[1]/i[2] , ϵ ; kwargs...)
+measure(p::RatioPyrometer , i::NTuple{2,D} , ϵ::Number ; kwargs...) where {D <: Number} = measure(p , i[1]/i[2] , ϵ ; kwargs...)
+measure(p::RatioPyrometer , i::Number , ϵ::NTuple{2,<:Number} ; kwargs...) = measure(p , i , ϵ[1]/ϵ[2] ; kwargs...)
 
 
 """

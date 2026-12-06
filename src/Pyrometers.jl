@@ -1,4 +1,3 @@
-
 module Pyrometers
 
     using   LinearAlgebra,
@@ -80,18 +79,35 @@ within the pyrometer's spectral operating range.
 """
 function external_source_corrected_temperature(p::AbstractPyrometer, 
                                 Tmeasured::Number, 
-                                ϵ_surf::Union{IsothermalSpectralQuantity ,  Number},
+                                ϵ_surf::Union{Number, AbstractContinuousOrDiscreteQuantity},
                                 Tsource::Number , 
-                                ϵ_src::Union{IsothermalSpectralQuantity ,  Number}  , 
+                                ϵ_src::Union{Number, AbstractSpectralQuantity}  , 
                                 ::EnclosureGeometry)
+    source_spectrum = fix_temperature(ϵ_src * PlanckEmitter(), Tsource)
+    return _correct_from_spectral_intensity(p, Tmeasured, ϵ_surf, source_spectrum)
+end
 
-        measured_signal = signal(p, Tmeasured , ϵ_surf) 
-        r_eff = ϵ_src * SpectralReflectivity(ϵ_surf)
-        reflected_signal = signal(p, Tsource, r_eff)
-        pure_signal = _extract_signals(p , measured_signal , reflected_signal)
-    
-        return p(pure_signal, ϵ_surf)
-    end
+function external_source_corrected_temperature(p::RatioPyrometer,
+                                measured_signals::NTuple{2, <:Number},
+                                ϵ_surf::NTuple{2},
+                                Tsource::Number,
+                                ϵ_src::Union{Number, AbstractSpectralQuantity},
+                                ::EnclosureGeometry)
+    source_spectrum = fix_temperature(ϵ_src * PlanckEmitter(), Tsource)
+    Tmeasured = p(measured_signals, ϵ_surf)
+    return _correct_from_measured_signals(p, measured_signals, Tmeasured, ϵ_surf, source_spectrum)
+end
+
+function external_source_corrected_temperature(p::Pyrometer,
+                                Tmeasured::Number,
+                                ϵ_surf::Union{Number, AbstractContinuousOrDiscreteQuantity},
+                                Tsource::Number,
+                                ϵ_src::Union{Number, AbstractSpectralQuantity},
+                                geometry::ViewFactorGeometry)
+    effective_emissivity = EffectiveEmissivityQuantity(ϵ_surf, ϵ_src, Tsource, geometry)
+    measured_signal = signal(p, Tmeasured, ϵ_surf)
+    return p(measured_signal, effective_emissivity)
+end
 
 """
     external_source_corrected_temperature(p::Pyrometer, Tmeasured::Number, 
@@ -193,7 +209,7 @@ Setting the emissivity from external data `ϵ`
 `ϵ` - spectral emissivity 
 """
 function set_emissivity!(p::AbstractPyrometer,  ϵ::AbstractContinuousOrDiscreteQuantity , Tref::Number)
-    e_int = integral_emissivity(p ,  λ , ϵ , Tref)
+    e_int = integral_emissivity(p , ϵ , Tref)
     set_emissivity!(p , e_int)
 end
 
@@ -342,7 +358,7 @@ function fit_ϵ_wavelength!(p::Vector{T},Treal::D,Tmeasured::Vector{D})   where 
     end
 
     """
-    fit_ϵ_wavelength!(p::Pyrometer,Tmeasured::Float64,Treal::Float64)
+    fit_ϵ_wavelength!(p::Pyrometer,Tmeasured::Number,Treal::Number)
 
 Fits emissivity and returns it as a vector of the same size as pyrometer's wavelength region
 Some pyrometers has 2-wavelength, other work on a single wavelength, for two-wavelength pyrometers
@@ -352,7 +368,7 @@ Input:
     Tmeasured - temperature measured by the pyrometer, Kelvins
     Treal - real temeprature of the surface, Kelvins 
 """
-function fit_ϵ_wavelength!(p::AbstractPyrometer , Tmeasured::Float64 , Treal::Float64) # this is the same as fit_ϵ! with the exception that 
+function fit_ϵ_wavelength!(p::AbstractPyrometer , Tmeasured::Number , Treal::Number) # this is the same as fit_ϵ! with the exception that 
         # this function returns a vector of values, if pyrometer is single wavelength it returns one -element array
         e_out = similar(p.λ)
         e_out .= fit_ϵ!(p , Tmeasured , Treal)

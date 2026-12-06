@@ -1,5 +1,6 @@
 using Pyrometers , PlanckFunctions
 using ForwardDiff , Zygote , QuadGK , ADTypes , DataInterpolations
+using StaticArrays
 using Test
 using Optim , NLSolversBase
 
@@ -193,5 +194,178 @@ eps_ratio_fun(e , l1 , l2 , T) = e(l1 , T)/e(l2 , T)
         @test T_corrected ≈ Ttrue
     println("ok")
     # ϵ_obj_spec = Pyrometers.AnalyticalSpectralQuantity((λ, t) -> 0.7 - 0.00005 * t , (λ, t) -> - 0.00005   , (λ, t) -> 0.0 )
+end
+
+@testset "stray radiation correction coverage" begin
+    true_temperature = 1200.0
+    source_temperature = 1500.0
+    wavelengths = collect(2.0:0.01:3.0)
+    source = Pyrometers.TabularQuantity(
+        wavelengths,
+        PlanckFunctions.ibb.(wavelengths, source_temperature),
+    )
+
+    band_pyrometer = Pyrometers.SpectralBandPyrometer(2.0, 3.0, ϵ=0.7)
+    surface_emissivity = 0.7
+    measured_signal = surface_emissivity * PlanckFunctions.band_power(
+        true_temperature; λₗ=2.0, λᵣ=3.0,
+    ) + (1 - surface_emissivity) * Pyrometers.integrate(band_pyrometer, source)
+    measured_temperature = band_pyrometer(measured_signal, surface_emissivity)
+    corrected_temperature = Pyrometers.stray_radiation_corrected_temperature(
+        band_pyrometer, measured_temperature, surface_emissivity, source,
+    )
+    @test corrected_temperature ≈ true_temperature atol=0.01
+
+    ratio_pyrometer = Pyrometers.TwoWavelengthRatioPyrometer(2.0, 3.0)
+    channel_emissivities = (0.8, 0.65)
+    channel_signals = ntuple(2) do channel
+        λ = ratio_pyrometer.λ[channel]
+        channel_emissivities[channel] * PlanckFunctions.ibb(λ, true_temperature) +
+            (1 - channel_emissivities[channel]) * source(λ)
+    end
+    @test Pyrometers.stray_radiation_corrected_temperature(
+        ratio_pyrometer, channel_signals, channel_emissivities, source,
+    ) ≈ true_temperature atol=1e-8
+
+    source_emissivity = 0.85
+    hot_channel_signals = ntuple(2) do channel
+        λ = ratio_pyrometer.λ[channel]
+        channel_emissivities[channel] * PlanckFunctions.ibb(λ, true_temperature) +
+            (1 - channel_emissivities[channel]) * source_emissivity *
+            PlanckFunctions.ibb(λ, source_temperature)
+    end
+    @test Pyrometers.external_source_corrected_temperature(
+        ratio_pyrometer, hot_channel_signals, channel_emissivities,
+        source_temperature, source_emissivity, Pyrometers.EnclosureGeometry(),
+    ) ≈ true_temperature atol=1e-8
+
+    view_geometry = Pyrometers.ViewFactorGeometry(0.35)
+    effective_emissivity = Pyrometers.EffectiveEmissivityQuantity(
+        surface_emissivity, source_emissivity, source_temperature, view_geometry,
+    )
+    view_signal = Pyrometers.signal(band_pyrometer, true_temperature, effective_emissivity)
+    view_measured_temperature = band_pyrometer(view_signal, surface_emissivity)
+    @test Pyrometers.external_source_corrected_temperature(
+        band_pyrometer, view_measured_temperature, surface_emissivity,
+        source_temperature, source_emissivity, view_geometry,
+    ) ≈ true_temperature atol=1e-8
+end
+
+@testset "regression and wavelength validation" begin
+        p_tabular = Pyrometers.SpectralBandPyrometer(2.0, 3.0)
+        tabular_ϵ = Pyrometers.TabularQuantity([2.0, 2.5, 3.0], [0.5, 0.6, 0.7])
+        @test Pyrometers.set_emissivity!(p_tabular, tabular_ϵ, 1200.0) isa Float64
+
+        @test_throws ArgumentError Pyrometers.SpectralBandPyrometer(-2.0, 3.0)
+        @test_throws ArgumentError Pyrometers.TwoWavelengthRatioPyrometer(3.0, 2.0)
+        @test_throws ArgumentError Pyrometers.TabularQuantity([3.0, 2.0, 2.5], [0.5, 0.6, 0.7])
+
+        @test Pyrometers.fit_ϵ_wavelength!(Pyrometers.Pyrometer(18.0), 1100, 1200) isa AbstractVector
+    end
+
+@testset "LM step refreshes residuals for current iterate" begin
+    λ = SVector(1.0, 1.5, 2.0, 2.5, 3.0)
+    T_true = 1200.0
+    measured = 0.6 .* PlanckFunctions.ibb.(λ, T_true)
+    point = Pyrometers.MWPPoint(measured, λ, SVector(0.6, 0.6), 1000.0)
+    x = MVector(0.5, 0.5, 1000.0)
+    lower_bounds = SVector(0.1, 0.1, 20.0)
+    upper_bounds = SVector(1.0, 1.0, 10000.0)
+
+    Pyrometers.lm_step(x, point, lower_bounds, upper_bounds, 0.01)
+    trial = copy(x)
+    trial[1] = 0.9
+    trial[end] = 1800.0
+    Pyrometers.disc(trial, point)
+
+    step_after_trial = Pyrometers.lm_step(x, point, lower_bounds, upper_bounds, 0.01)
+    Pyrometers.residual!(point, x)
+    step_with_current_residual = Pyrometers.lm_step(x, point, lower_bounds, upper_bounds, 0.01)
+
+    @test step_after_trial ≈ step_with_current_residual
+end
+
+@testset "LM step respects active bounds" begin
+    λ = SVector(1.0, 1.5, 2.0, 2.5, 3.0)
+    temperature = 1200.0
+    lower_bounds = SVector(0.1, 20.0)
+    upper_bounds = SVector(1.0, 10000.0)
+
+    lower_emissivity = 0.1
+    lower_measurement = 1.5 .* lower_emissivity .* PlanckFunctions.ibb.(λ, temperature)
+    lower_point = Pyrometers.MWPPoint(lower_measurement, λ, SVector(lower_emissivity), temperature)
+    lower_x = MVector(lower_emissivity, temperature)
+    lower_step = Pyrometers.lm_step(lower_x, lower_point, lower_bounds, upper_bounds, 1000.0)
+    @test lower_step[1] < 0
+
+    lower_outward_measurement = 0.5 .* lower_emissivity .* PlanckFunctions.ibb.(λ, temperature)
+    lower_outward_point = Pyrometers.MWPPoint(lower_outward_measurement, λ, SVector(lower_emissivity), temperature)
+    lower_outward_step = Pyrometers.lm_step(lower_x, lower_outward_point, lower_bounds, upper_bounds, 1000.0)
+    @test isapprox(lower_outward_step[1], 0.0; atol=1e-12)
+
+    upper_emissivity = 1.0
+    upper_measurement = 0.5 .* upper_emissivity .* PlanckFunctions.ibb.(λ, temperature)
+    upper_point = Pyrometers.MWPPoint(upper_measurement, λ, SVector(upper_emissivity), temperature)
+    upper_x = MVector(upper_emissivity, temperature)
+    upper_step = Pyrometers.lm_step(upper_x, upper_point, lower_bounds, upper_bounds, 1000.0)
+    @test upper_step[1] > 0
+
+    upper_outward_measurement = 1.5 .* upper_emissivity .* PlanckFunctions.ibb.(λ, temperature)
+    upper_outward_point = Pyrometers.MWPPoint(upper_outward_measurement, λ, SVector(upper_emissivity), temperature)
+    upper_outward_step = Pyrometers.lm_step(upper_x, upper_outward_point, lower_bounds, upper_bounds, 1000.0)
+    @test isapprox(upper_outward_step[1], 0.0; atol=1e-12)
+end
+
+@testset "bounded LM converges from a distant start" begin
+    λ = SVector(1.0, 1.4, 1.8, 2.2, 2.6, 3.0, 3.4, 3.8)
+    true_temperature = 1350.0
+    true_emissivity = 0.62 .+ 0.08 .* ((λ .- minimum(λ)) ./ (maximum(λ) - minimum(λ)))
+    measured = true_emissivity .* PlanckFunctions.ibb.(λ, true_temperature)
+    point = Pyrometers.MWPPoint(measured, λ, SVector(0.5, 0.5), 900.0)
+
+    fitted_temperature = Pyrometers.fit_T!(point; e_starting=0.5, T_starting=900.0)
+
+    @test fitted_temperature ≈ true_temperature atol=1e-4
+end
+
+@testset "measure supports all pyrometer types" begin
+    wavelength_grid = collect(0.1:0.01:6.0)
+    true_temperature = 1200.0
+    tabular_radiance = Pyrometers.TabularQuantity(
+        wavelength_grid,
+        PlanckFunctions.ibb.(wavelength_grid, true_temperature),
+    )
+    planck_emitter = Pyrometers.PlanckEmitter()
+    wavelengths = SVector(1.0, 1.5, 2.0, 2.5, 3.0)
+    multiwavelength = Pyrometers.MultiWavelengthPyrometer(
+        wavelengths;
+        e_starting=(1.0,),
+        T_starting=1000.0,
+        i_measured=PlanckFunctions.ibb.(wavelengths, true_temperature),
+    )
+    pyrometers = (
+        Pyrometers.SingleWavelengthPyrometer(1.0),
+        Pyrometers.SpectralBandPyrometer(1.0, 2.0),
+        Pyrometers.TwoWavelengthRatioPyrometer(1.0, 2.0),
+        Pyrometers.TwoBandsRatioPyrometer((1.0, 2.0), (3.0, 5.0)),
+        multiwavelength,
+    )
+
+    for pyrometer in pyrometers
+        @test Pyrometers.measure(pyrometer, tabular_radiance) ≈ true_temperature atol=1e-4
+        @test Pyrometers.measure(pyrometer, planck_emitter, true_temperature) ≈ true_temperature atol=1e-4
+    end
+
+    ratio_pyrometer = Pyrometers.TwoWavelengthRatioPyrometer(1.0, 2.0)
+    channel_emissivities = (0.8, 0.4)
+    ratio_signal = PlanckFunctions.spectral_ratio(1.0, 2.0, true_temperature) *
+                   (channel_emissivities[1] / channel_emissivities[2])
+    channel_signals = (
+        channel_emissivities[1] * PlanckFunctions.ibb(1.0, true_temperature),
+        channel_emissivities[2] * PlanckFunctions.ibb(2.0, true_temperature),
+    )
+
+    @test Pyrometers.measure(ratio_pyrometer, ratio_signal, channel_emissivities) ≈ true_temperature atol=1e-4
+    @test Pyrometers.measure(ratio_pyrometer, channel_signals, channel_emissivities) ≈ true_temperature atol=1e-4
 end
 

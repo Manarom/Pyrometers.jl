@@ -1,5 +1,3 @@
-
-
 """
     Pyrometer type implements the following methods:
 
@@ -43,6 +41,12 @@ p_band = RatioPyrometer(((1.5, 1.8), (2.0, 2.4)), ϵ1=0.5, ϵ2=0.5)
         RatioPyrometer(λ::Union{NTuple{2 , T} , NTuple{2 , NTuple{2,T}}}; 
                             type::Symbol=:def ,  
                             ϵ1::Number=1.0 , ϵ2::Number = 1.0) where T <: Number= begin
+            if eltype(λ) <: Tuple
+                _validate_wavelength_bands(λ[1])
+                _validate_wavelength_bands(λ[2])
+            else
+                _validate_wavelengths(λ)
+            end
             new{2 , T , eltype(λ)}(type , λ , Ref(ϵ1) ,  Ref(ϵ2))
         end
     end
@@ -108,16 +112,18 @@ struct Pyrometer{N , T} <: AbstractPyrometer{N,T} # this type supports methods f
         end
     end
     Pyrometer(λ::NTuple{N , T}; type::Symbol=:def ,  ϵ::Number=1.0 ) where {N,T} = begin 
+        _validate_wavelengths(λ)
         return new{N , T}(type , SVector{N}(λ)
                     , Ref(ϵ)
                     )
     end
     Pyrometer(λ::Union{AbstractVector{T} , T} ; type::Symbol=:def ,  ϵ::Number=1.0) where T <: Number = begin
-        #@assert 0  < ϵ <= 1.0 "Emissivity should be within the (0..1] interval"
         if λ isa AbstractVector
+            _validate_wavelengths(λ)
             N = length(λ)
             @assert N == 1 || N == 2 "λ should be a vector of two  Floats or a single Float number"
         else
+            _validate_wavelengths(λ)
             N = 1
         end
         new{N , T}(type,SVector{N}(λ),
@@ -271,3 +277,23 @@ get_emissivity(p::RatioPyrometer) = (p.ϵ1[] , p.ϵ2[])
 extract_pyrometer_inds(p::SpectralBandPyrometer , λ::AbstractVector ) =    extract_subrange_inds(p.λ[1] , p.λ[2] , λ)
 extract_subrange_inds(l1 , l2 , λ) = (searchsortedfirst(λ , l1 ) , searchsortedlast( λ , l2))
 include("multiwavelength_pyrometry_types.jl")
+
+function _validate_wavelengths(λ::AbstractVector)
+    any(<=(0), λ) && throw(ArgumentError("Wavelengths must be positive"))
+    !issorted(λ) && throw(ArgumentError("Wavelengths must be sorted in ascending order"))
+    return λ
+end
+
+_validate_wavelengths(λ::Number) = λ > 0 ? λ : throw(ArgumentError("Wavelength must be positive"))
+
+function _validate_wavelengths(λ::NTuple{N,<:Number}) where N
+    any(<=(0), λ) && throw(ArgumentError("Wavelengths must be positive"))
+    !issorted(λ) && throw(ArgumentError("Wavelengths must be sorted in ascending order"))
+    return λ
+end
+
+function _validate_wavelength_bands(λ::NTuple{2,<:Number})
+    _validate_wavelengths(λ)
+    λ[1] == λ[2] && throw(ArgumentError("Band boundaries must be different"))
+    return λ
+end

@@ -1,4 +1,4 @@
-    """
+"""
     subrange_view(λ1::Number , λ2::Number , e::AbstractDiscreteQuantity)
 
 The view of subranges of discrete data within the `λ1...λ2` spectral range 
@@ -26,7 +26,7 @@ function get_single_wavelength_value end
 
 (tbq::AbstractDiscreteQuantity)(λ::Number) = get_single_wavelength_value(λ , nothing ,  tbq)
 (tbq::AbstractDiscreteQuantity)(λ::Number , ::Number) = get_single_wavelength_value(λ , nothing ,  tbq)
-integrate(l1::Number , l2::Number , i::AbstractDiscreteQuantity) = begin 
+integrate(l1::Number , l2::Number , i::AbstractDiscreteQuantity; kwargs...) = begin 
         (_l , _i) = subrange_view(l1 , l2 , i)
         return _simpson(_l , _i)
 end
@@ -41,8 +41,9 @@ Type wrapper around discrete quantity with two columns `λ` and `i`
         λ::LT
         i::ET
         TabularQuantity(l::LT , e::ET) where {LT <: AbstractVector , ET <: AbstractVector} = begin 
-            @assert issorted(l) "First argument must be sorted in ascending order"
-            @assert length(l) == length(e) "Two vectors must be of the same length"
+            any(<=(0), l) && throw(ArgumentError("Wavelengths must be positive"))
+            !issorted(l) && throw(ArgumentError("First argument must be sorted in ascending order"))
+            length(l) == length(e) || throw(DimensionMismatch("Wavelength and value vectors must have the same length"))
             return new{LT , ET}(l , e)
         end
     end
