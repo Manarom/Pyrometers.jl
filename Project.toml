@@ -1,6 +1,6 @@
 name = "Pyrometers"
 uuid = "f583effd-a810-4e6b-b1e2-2b4349a685d7"
-version = "1.0.0"
+version = "1.1.0"
 authors = ["Roman Mironov"]
 
 [workspace]

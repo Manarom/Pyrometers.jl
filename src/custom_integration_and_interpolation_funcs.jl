@@ -1,4 +1,3 @@
-   
 #simple functions for intrepolation and numerical integration 
 
 _local_interpolate(l::NTuple{N} ,  λ_nodes::AbstractVector, ϵ_nodes::AbstractVector) where N = ntuple(N) do i
@@ -56,7 +55,7 @@ internal function for Simpson's integration (uneven grids)
 function _simpson_uneven(x::AbstractVector{TX}, y::AbstractVector{TY}) where {TX, TY}
             N = length(x)
             @assert length(y) == N "Vectors must have the same length"
-            N < 3 && return _tranpz(x , y)
+            N < 3 && return _trapz(x , y)
             S = promote_type(TX, TY, Float64)
             s = zero(S)
             @inbounds @fastmath @simd for i in 1:2:(N - 2)

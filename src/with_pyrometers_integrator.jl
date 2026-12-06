@@ -36,8 +36,8 @@ end
 @inline  function integrate(p::TwoBandsRatioPyrometer ,
      intensity_function::Union{AbstractDiscreteQuantity , IsothermalSpectralQuantity}; segbuf=nothing,  kwargs...) 
     band1, band2 = p.λ[1], p.λ[2]
-    i1 = integrate(band1[1] , band1[2] ,  intensity_function; segbuf=segbuf, rtol=rtol , kwargs...)
-    i2 = integrate(band2[1] , band2[2] ,  intensity_function; segbuf=segbuf, rtol=rtol , kwargs...)
+    i1 = integrate(band1[1] , band1[2] ,  intensity_function; segbuf=segbuf, kwargs...)
+    i2 = integrate(band2[1] , band2[2] ,  intensity_function; segbuf=segbuf, kwargs...)
     return (i1 , i2)
 end
 # versions for single wavelength pyrometers 

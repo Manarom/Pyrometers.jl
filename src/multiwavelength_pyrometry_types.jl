@@ -1,4 +1,3 @@
-
 # MultiwavlengthPyrometryTypes should be included in the MultiwavlengthPyrometry module
 const DEFAULT_TEMPERATURE_RANGE = Ref((20.0 , 10000.0)) # default temperture range used for bounded optimization
 const DEFAULT_EMISSIVITY_RANGE = Ref((0.1 , 1.0))
@@ -880,8 +879,10 @@ MultiWavelengthPyrometer(λ::StaticVector{N , T}  ;
                             i_measured::Union{Nothing , AbstractVector{T} , AbstractSpectralQuantity} = nothing,
                             polynomial_type::Val{PT} = Val(:bernstein) , 
                             I_sur::Union{StaticArray{Tuple{N}, T, 1}, Nothing} = nothing) where {N , P , T <: Number , PT} = begin
-    
-    _i = if isnothing(i_measured) 
+    any(<=(0), λ) && throw(ArgumentError("Wavelengths must be positive"))
+    !issorted(λ) && throw(ArgumentError("Wavelengths must be sorted in ascending order"))
+
+    _i = if isnothing(i_measured)
         MVector{N , T}(undef) 
     elseif isa(i_measured , AbstractVector) 
         MVector{N , T}(i_measured)
@@ -899,11 +900,31 @@ MultiWavelengthPyrometer(λ::StaticVector{N , T}  ;
     return MultiWavelengthPyrometer(mwp)                            
 end
 
+function MultiWavelengthPyrometer(λ::AbstractVector{T},
+                                  initial_emissivity::AnalyticalSpectralQuantity{F};
+                                  T_starting::T=1000.0,
+                                  i_measured::Union{Nothing, AbstractVector{T}, AbstractSpectralQuantity}=nothing,
+                                  I_sur::Union{AbstractVector{T}, Nothing}=nothing) where
+                                  {T <: Number, F <: BernsteinEmissivityFunction}
+    coefficients = ScaledPolynomials.coeffs(initial_emissivity.f.polynomial)
+    starting_emissivity = Tuple(T.(coefficients))
+    return MultiWavelengthPyrometer{length(λ), length(coefficients)}(
+        collect(λ);
+        e_starting=starting_emissivity,
+        T_starting=T_starting,
+        i_measured=i_measured,
+        I_sur=I_sur,
+    )
+end
+
 function MultiWavelengthPyrometer{N , P , PT}(l::AbstractVector; 
                             e_starting::Union{Base.AbstractVecOrTuple , Nothing , Number} = nothing , 
                             T_starting::T = 1000.0,
                             i_measured::Union{Nothing , AbstractVector{T} , AbstractSpectralQuantity} = nothing,
                             I_sur::Union{AbstractVector{T}, Nothing} = nothing) where {N , P , T <: Number , PT}
+
+    any(<=(0), l) && throw(ArgumentError("Wavelengths must be positive"))
+    !issorted(l) && throw(ArgumentError("Wavelengths must be sorted in ascending order"))
 
     _starting_emissivity = _fill_N(Val(P) , e_starting)                   
     MultiWavelengthPyrometer(MVector{N}(l); e_starting = _starting_emissivity , 
@@ -954,10 +975,11 @@ function lm_step_old(x, p::MWPPoint{N, Nx3, P}, λ::Real) where {N, Nx3, P}
     return Δx
 end
 function lm_step(x, p::MWPPoint{N, Nx3, P}, lower_bounds, upper_bounds, λ::Real) where {N, Nx3, P}
-    hess!(p, x) 
+    residual!(p, x)
+    hess_approx!(p, x)
     
     
-    H_m = MMatrix(p.hessian)
+    H_m = MMatrix(p.hessian_approx)
     J_m = MMatrix(p.jacobian)
     r = SVector(p.r)
     Jt_r = MVector(transpose(J_m) * r) 
@@ -968,7 +990,7 @@ function lm_step(x, p::MWPPoint{N, Nx3, P}, lower_bounds, upper_bounds, λ::Real
         on_lower = abs(x[i] - lower_bounds[i]) < tol
         on_upper = abs(x[i] - upper_bounds[i]) < tol
         
-        if (on_lower && Jt_r[i] > 0) || (on_upper && Jt_r[i] < 0)
+        if (on_lower && Jt_r[i] < 0) || (on_upper && Jt_r[i] > 0)
             for j in 1:P
                 H_m[i, j] = 0.0
                 H_m[j, i] = 0.0

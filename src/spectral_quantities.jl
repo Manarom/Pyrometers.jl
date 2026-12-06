@@ -1,4 +1,4 @@
-    """
+"""
     subrange_view(λ1::Number , λ2::Number , e::AbstractDiscreteQuantity)
 
 The view of subranges of discrete data within the `λ1...λ2` spectral range 
@@ -26,7 +26,7 @@ function get_single_wavelength_value end
 
 (tbq::AbstractDiscreteQuantity)(λ::Number) = get_single_wavelength_value(λ , nothing ,  tbq)
 (tbq::AbstractDiscreteQuantity)(λ::Number , ::Number) = get_single_wavelength_value(λ , nothing ,  tbq)
-integrate(l1::Number , l2::Number , i::AbstractDiscreteQuantity) = begin 
+integrate(l1::Number , l2::Number , i::AbstractDiscreteQuantity; kwargs...) = begin 
         (_l , _i) = subrange_view(l1 , l2 , i)
         return _simpson(_l , _i)
 end
@@ -41,8 +41,9 @@ Type wrapper around discrete quantity with two columns `λ` and `i`
         λ::LT
         i::ET
         TabularQuantity(l::LT , e::ET) where {LT <: AbstractVector , ET <: AbstractVector} = begin 
-            @assert issorted(l) "First argument must be sorted in ascending order"
-            @assert length(l) == length(e) "Two vectors must be of the same length"
+            any(<=(0), l) && throw(ArgumentError("Wavelengths must be positive"))
+            !issorted(l) && throw(ArgumentError("First argument must be sorted in ascending order"))
+            length(l) == length(e) || throw(DimensionMismatch("Wavelength and value vectors must have the same length"))
             return new{LT , ET}(l , e)
         end
     end
@@ -84,6 +85,69 @@ Type wrapper around discrete quantity with two columns `λ` and `i`
     Planck.eval_Dₜ(a::T , _ ) where T <: Number = (a , zero(T) , zero(T))
 
     const ASQ = Planck.AbstractSpectralQuantity
+
+    struct BernsteinEmissivityFunction{P}
+        polynomial::P
+    end
+
+    (f::BernsteinEmissivityFunction)(λ, _) = f.polynomial(λ)
+
+    """
+        bernstein_emissivity(coefficients; λ_min=0.0, λ_max=1.0)
+
+    Construct a temperature-independent `AnalyticalSpectralQuantity` from one to
+    four Bernstein control points. The resulting emissivity is defined on
+    `[λ_min, λ_max]`; all control points must lie in `[0, 1]`.
+
+    Wavelength derivatives are available through
+    `emissivity_wavelength_derivative` and
+    `emissivity_wavelength_second_derivative` and are computed with
+    `ScaledPolynomials.derivative`.
+    """
+    function bernstein_emissivity(coefficients;
+                                  λ_min::Number=0.0, λ_max::Number=1.0)
+        1 <= length(coefficients) <= 4 || throw(ArgumentError(
+            "Bernstein emissivity supports degrees 0 through 3"))
+        λ_min < λ_max || throw(ArgumentError("λ_min must be smaller than λ_max"))
+        all(e -> zero(e) <= e <= one(e), coefficients) || throw(ArgumentError(
+            "Bernstein emissivity coefficients must lie in [0, 1]"))
+
+        polynomial = ScaledPolynomials.ScaledPolynomial(
+            ScaledPolynomials.BernsteinSymPoly, coefficients, λ_min, λ_max)
+        spectral_function = BernsteinEmissivityFunction(polynomial)
+        temperature_derivative(λ, T) = zero(spectral_function(λ, T))
+        return AnalyticalSpectralQuantity(
+            spectral_function, temperature_derivative, temperature_derivative)
+    end
+
+    """Construct a constant spectral emissivity from a value in `[0, 1]`."""
+    constant_emissivity(value::Number; kwargs...) =
+        bernstein_emissivity((value,); kwargs...)
+    """Construct a degree-one Bernstein emissivity from its endpoint values."""
+    linear_emissivity(start::Number, stop::Number; kwargs...) =
+        bernstein_emissivity((start, stop); kwargs...)
+    """Construct a degree-two Bernstein emissivity from three control points."""
+    quadratic_emissivity(start::Number, control::Number, stop::Number; kwargs...) =
+        bernstein_emissivity((start, control, stop); kwargs...)
+    """Construct a degree-three Bernstein emissivity from four control points."""
+    cubic_emissivity(start::Number, control1::Number, control2::Number, stop::Number; kwargs...) =
+        bernstein_emissivity((start, control1, control2, stop); kwargs...)
+
+    """Evaluate the first wavelength derivative of a Bernstein emissivity."""
+    function emissivity_wavelength_derivative(quantity::AnalyticalSpectralQuantity{F}, λ) where
+            F <: BernsteinEmissivityFunction
+        first_derivative = ScaledPolynomials.derivative(quantity.f.polynomial)
+        return first_derivative(λ)
+    end
+
+    """Evaluate the second wavelength derivative of a Bernstein emissivity."""
+    function emissivity_wavelength_second_derivative(quantity::AnalyticalSpectralQuantity{F}, λ) where
+            F <: BernsteinEmissivityFunction
+        first_derivative = ScaledPolynomials.derivative(quantity.f.polynomial)
+        second_derivative = ScaledPolynomials.derivative(first_derivative)
+        return second_derivative(λ)
+    end
+
     """
         Wrapper around two AbstractSpectralQuantity or Number product  
     """

@@ -2,6 +2,10 @@
     signal(p::AbstractPyrometer , Tmeasured::Number)
 
 Returns the signal value which will give the temperature `Tmeasured`
+
+`MultiWavelengthPyrometer` intentionally does not implement this API: it fits a
+measured spectral vector jointly for temperature and emissivity instead of
+computing a single-channel or ratio signal.
 """
 function signal(p::AbstractPyrometer , Tmeasured::Number , ϵ::Number) error("default method") end
 
