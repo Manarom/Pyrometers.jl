@@ -1096,7 +1096,7 @@ version = "1.4.0"
 deps = ["ADTypes", "LinearAlgebra", "NLSolversBase", "OrderedCollections", "PlanckFunctions", "QuadGK", "Roots", "ScaledPolynomials", "StaticArrays"]
 path = "."
 uuid = "f583effd-a810-4e6b-b1e2-2b4349a685d7"
-version = "1.0.0"
+version = "0.2.0"
 
     [deps.Pyrometers.extensions]
     MultiWavelengthPyrometryJSOSolversExt = "JSOSolvers"
@@ -1252,11 +1252,11 @@ version = "0.7.0"
 
 [[deps.ScaledPolynomials]]
 deps = ["LinearAlgebra", "RecipesBase", "StaticArrays"]
-git-tree-sha1 = "1ba3483732cb28628233dc8a4f34a95d6038cb2c"
+git-tree-sha1 = "430dfded652998eda85396625c88cd87d9c15c03"
 repo-rev = "main"
 repo-url = "https://github.com/Manarom/ScaledPolynomials.jl.git"
 uuid = "d11bbabd-dab6-4367-9c65-d486568a54a8"
-version = "0.1.0"
+version = "0.2.0"
 
     [deps.ScaledPolynomials.extensions]
     ScaledPolynomialsBSplineKitExt = "BSplineKit"

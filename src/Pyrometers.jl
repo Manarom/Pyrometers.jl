@@ -65,7 +65,7 @@ const DefaultPyrometersTypes = OrderedDict(
     include("with_pyrometers_integrator.jl")
     include("stray_radiation_correction_func.jl")   
     include("external_source_corrected_funcs.jl")
-    
+    include("pyrometers_and_emissivities.jl")
 #basic types functions 
 
     """
